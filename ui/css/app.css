@@ -1506,6 +1506,38 @@ h3 {
   margin-top: 12px;
 }
 
+/* The agenda's rows scroll under the finger (CalendarScreen.vue); only the transform changes. */
+.k-rows {
+  will-change: transform;
+  transition: transform 0.35s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+/* More above or below: the rows fade into the panel at that edge. */
+.k-more {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 40px;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+  transition: opacity 0.2s ease;
+}
+.k-more.on {
+  opacity: 1;
+}
+.k-more-up {
+  top: 0;
+  background: linear-gradient(to bottom, var(--panel), transparent);
+}
+.k-more-down {
+  bottom: 0;
+  background: linear-gradient(to top, var(--panel), transparent);
+}
+/* Over the album art background there's no panel colour to fade into. */
+.ambient-on .k-more {
+  display: none;
+}
+
 /* ===== settings ===== */
 /* Settings (fifth top button). Knob moves the selection, press changes it. */
 

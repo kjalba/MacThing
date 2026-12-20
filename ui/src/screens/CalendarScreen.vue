@@ -7,8 +7,7 @@ import StageMessage from "../components/StageMessage.vue";
 import CalendarEvent from "../components/CalendarEvent.vue";
 import CalendarMonth from "../components/CalendarMonth.vue";
 const rail = ref(null),
-  list = ref(null),
-  kept = ref([]);
+  list = ref(null);
 const parts = computed(() => CT.parts(state.now));
 const time = computed(() => CT.clockText(parts.value).time);
 const days = computed(() => state.settings.calendarDays || 2);
@@ -73,26 +72,36 @@ function fitClock() {
     clock.style.fontSize = size + "px";
   }
 }
-let generation = 0;
-async function fitEvents() {
-  const run = ++generation;
-  kept.value = sections.value.map((s) => ({ ...s, shown: s.events.length }));
-  await nextTick();
-  // Today comes first: the last day gives up events until it's just its heading and a count,
-  // then goes, and only once it's down to today do today's own events start to go.
-  while (
-    run === generation &&
-    list.value &&
-    list.value.scrollHeight > list.value.clientHeight
-  ) {
-    const last = kept.value[kept.value.length - 1];
-    if (kept.value.length > 1) {
-      if (last.shown > 0) last.shown--;
-      else kept.value.pop();
-    } else if (last.shown > 1) last.shown--;
-    else break;
-    await nextTick();
+// The agenda lists every event of the days it covers. When that's taller than the stage, a finger
+// scrolls it: the rows follow the drag as a transform written straight to the element (no
+// reactive state per touchmove), and a flick carries on a little after the finger lifts.
+const rows = ref(null),
+  more = ref({ up: false, down: false });
+const FLICK_MS = 220; // how far a flick's speed carries: px/ms × this
+let offset = 0, // px the rows are scrolled up
+  from = 0; // offset when the drag began
+function limit() {
+  return list.value && rows.value
+    ? Math.max(0, rows.value.offsetHeight - list.value.clientHeight)
+    : 0;
+}
+function scrollTo(px, animate) {
+  const max = limit();
+  offset = Math.max(0, Math.min(max, px));
+  if (rows.value) {
+    rows.value.style.transition = animate ? "" : "none";
+    rows.value.style.transform = "translateY(" + -offset + "px)";
   }
+  const up = offset > 0,
+    down = offset < max;
+  if (up !== more.value.up || down !== more.value.down) more.value = { up, down };
+}
+let dragging = false;
+// New events, another day count or a minute gone by: keep the place, within the new length.
+function refit() {
+  nextTick(() => {
+    if (!dragging) scrollTo(offset, false);
+  });
 }
 // Separate sources, each compared on its own: one getter returning a fresh array would count
 // as a change on every tick and rebuild the agenda each second rather than each minute.
@@ -105,7 +114,7 @@ watch(
   ],
   () => {
     nextTick(fitClock);
-    fitEvents();
+    refit();
   },
 );
 // The calendar button, pressed on the calendar, swaps the agenda for the month and back.
@@ -113,7 +122,19 @@ const view = ref("agenda");
 const screen = CT.screen("calendar");
 screen.show = () => {
   nextTick(fitClock);
-  fitEvents();
+  nextTick(() => scrollTo(0, false)); // each visit starts at today
+};
+screen.drag = (dx, dy, axis) => {
+  if (view.value !== "agenda" || axis !== "y" || !limit()) return false;
+  if (!dragging) {
+    dragging = true;
+    from = offset;
+  }
+  scrollTo(from - dy, false);
+};
+screen.dragEnd = (dx, vx, axis, dy, vy) => {
+  dragging = false;
+  scrollTo(from - dy - vy * FLICK_MS, true);
 };
 screen.views = () => ["agenda", "month"];
 screen.view = () => view.value;
@@ -123,14 +144,15 @@ screen.showView = (v) => {
 };
 screen.reselect = (steps = 1) => {
   if (steps % 2) view.value = view.value === "agenda" ? "month" : "agenda";
+  refit();
 };
 onMounted(() => {
   fitClock();
-  fitEvents();
+  refit();
   if (document.fonts)
     document.fonts.ready.then(() => {
       fitClock();
-      fitEvents();
+      refit();
     });
 });
 </script>
@@ -164,32 +186,24 @@ onMounted(() => {
         ><CalendarMonth v-if="view === 'month'" class="stage-safe" :now="state.now"
       /></Transition>
       <Transition name="view"><div v-show="view === 'agenda'" ref="list" class="k-list overflow-hidden stage-safe">
-        <template v-for="section in kept" :key="section.label">
-          <div
-            v-if="section.label"
-            class="k-day font-small medium"
-            :class="{ muted: section.label !== 'Today' }"
-          >
-            {{ section.label }}
-          </div>
-          <CalendarEvent
-            v-for="(event, i) in section.events.slice(0, section.shown)"
-            :key="i"
-            :event="event"
-            :now="state.now"
-          />
-          <div
-            v-if="section.events.length > section.shown"
-            class="mt-16 font-small medium muted"
-          >
-            {{
-              section.shown
-                ? "+" + (section.events.length - section.shown) + " more"
-                : section.events.length +
-                  (section.events.length === 1 ? " event" : " events")
-            }}
-          </div>
-        </template>
+        <div ref="rows" class="k-rows">
+          <template v-for="section in sections" :key="section.label">
+            <div
+              class="k-day font-small medium"
+              :class="{ muted: section.label !== 'Today' }"
+            >
+              {{ section.label }}
+            </div>
+            <CalendarEvent
+              v-for="(event, i) in section.events"
+              :key="i"
+              :event="event"
+              :now="state.now"
+            />
+          </template>
+        </div>
+        <div class="k-more k-more-up" :class="{ on: more.up }" />
+        <div class="k-more k-more-down" :class="{ on: more.down }" />
       </div></Transition>
       <Transition name="view"
         ><StageMessage
